@@ -1,0 +1,23 @@
+{
+  "name": "@agent-console/daemon",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --test-concurrency=2 test/*.test.mjs",
+    "host:dev": "node src/execution-host.ts",
+    "daemon:dev": "node src/index.ts"
+  },
+  "dependencies": {
+    "@agent-console/adapters": "workspace:*",
+    "@agent-console/contracts": "workspace:*",
+    "@agent-console/local-runtime": "workspace:*",
+    "ws": "^8.21.3"
+  },
+  "devDependencies": {
+    "@agent-console/config": "workspace:*",
+    "@types/node": "^24.13.5",
+    "@types/ws": "^8.18.1"
+  }
+}

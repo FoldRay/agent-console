@@ -1,0 +1,27 @@
+{
+  "name": "@agent-console/local-runtime",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./daemon-channel": "./src/daemon-channel.ts",
+    "./service-manager": "./src/service-manager.ts",
+    "./service-error": "./src/service-error.ts",
+    "./service-recovery": "./src/service-recovery.ts",
+    "./service-compatibility": "./src/service-compatibility.ts",
+    "./doctor": "./src/doctor.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@agent-console/contracts": "workspace:*",
+    "koffi": "3.3.1"
+  },
+  "devDependencies": {
+    "@agent-console/config": "workspace:*",
+    "@types/node": "^24.13.5"
+  }
+}

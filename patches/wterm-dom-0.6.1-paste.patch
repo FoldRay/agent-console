@@ -1,0 +1,131 @@
+diff --git a/dist/input.js b/dist/input.js
+index 78a86ffd96eec03222777f40e9db6a0561684c3f..85eae456ac233cb8c4bc80c74ee8b880bcd589d9 100644
+--- a/dist/input.js
++++ b/dist/input.js
+@@ -84,6 +84,7 @@ export class InputHandler {
+     constructor(element, onData, getBridge, getCellSize = () => null, prepareComposition = () => { }, onBinary, selectionActions) {
+         this.selectionActions = selectionActions;
+         this.composing = false;
++        this.pendingTextKey = null;
+         this.compositionWidth = 0;
+         this.recentCompositionCommit = null;
+         // The first native deletion mirrors the Backspace already sent on keydown.
+@@ -159,6 +160,7 @@ export class InputHandler {
+             this.tabExitArmed = false;
+             this.focused = false;
+             this.composing = false;
++            this.pendingTextKey = null;
+             this.recentCompositionCommit = null;
+             this.suppressNextTouchDeleteInput = false;
+             this.hideComposition();
+@@ -247,6 +249,7 @@ export class InputHandler {
+     }
+     handleKeyDown(e) {
+         const keyId = e.code || e.key;
++        this.pendingTextKey = null;
+         if (e.key !== "Backspace")
+             this.suppressNextTouchDeleteInput = false;
+         const physicalModifier = /^(Shift|Control|Alt|Meta)(Left|Right)$/.test(e.code);
+@@ -336,7 +339,9 @@ export class InputHandler {
+                 return;
+             }
+         }
+-        if (!delivered && (e.metaKey || e.ctrlKey) && e.key === "v") {
++        const appleKeyboard = /Mac|iPhone|iPad|iPod/i.test(navigator.platform);
++        const pasteModifier = appleKeyboard ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
++        if (!delivered && pasteModifier && !e.altKey && e.key.toLowerCase() === "v") {
+             this.suppressedKeyUps.add(keyId);
+             this.textarea.focus();
+             return;
+@@ -368,34 +373,34 @@ export class InputHandler {
+             !e.altKey &&
+             !e.ctrlKey &&
+             !e.metaKey;
+-        if (kittyFlags !== 0) {
+-            const seq = encodeKittyKey(e, kittyFlags, e.repeat ? "repeat" : "press", this.pressedModifiers, bridge?.cursorKeysApp?.() ?? false);
+-            if (seq) {
+-                if (!physicalModifier)
+-                    this.selectionActions?.clearSelection();
+-                if (nativeTouchDelete)
+-                    this.suppressNextTouchDeleteInput = true;
+-                else
+-                    e.preventDefault();
+-                e.stopPropagation();
+-                this.deliveredKeys.add(keyId);
+-                this.onData(seq, physicalModifier);
+-            }
++        const seq = kittyFlags
++            ? encodeKittyKey(e, kittyFlags, e.repeat ? "repeat" : "press", this.pressedModifiers, bridge?.cursorKeysApp?.() ?? false)
++            : this.keyToSequence(e);
++        if (!seq)
+             return;
+-        }
+-        const seq = this.keyToSequence(e);
+-        if (seq) {
+-            this.selectionActions?.clearSelection();
+-            if (nativeTouchDelete)
+-                this.suppressNextTouchDeleteInput = true;
+-            else
+-                e.preventDefault();
++        // The first printable keydown can precede compositionstart. Let the
++        // textarea receive it so the input method can edit or cancel it.
++        if (!e.ctrlKey && !e.metaKey && !e.altKey && Array.from(e.key).length === 1 && e.key.codePointAt(0) >= 0x20) {
++            if (seq !== e.key)
++                this.pendingTextKey = { keyId, text: e.key, seq, reportRelease: Boolean(kittyFlags) };
+             e.stopPropagation();
+-            this.onData(seq);
++            return;
+         }
++        if (!physicalModifier)
++            this.selectionActions?.clearSelection();
++        if (nativeTouchDelete)
++            this.suppressNextTouchDeleteInput = true;
++        else
++            e.preventDefault();
++        e.stopPropagation();
++        if (kittyFlags)
++            this.deliveredKeys.add(keyId);
++        this.onData(seq, physicalModifier);
+     }
+     handleKeyUp(e) {
+         const keyId = e.code || e.key;
++        if (this.pendingTextKey?.keyId === keyId)
++            this.pendingTextKey = null;
+         this.pressedModifiers.delete(e.code);
+         const delivered = this.deliveredKeys.delete(keyId);
+         if (this.suppressedKeyUps.delete(keyId))
+@@ -461,6 +466,7 @@ export class InputHandler {
+         }
+     }
+     handleCompositionStart() {
++        this.pendingTextKey = null;
+         this.tabExitArmed = false;
+         this.prepareComposition();
+         this.composing = true;
+@@ -556,6 +562,8 @@ export class InputHandler {
+     }
+     handleInput(event) {
+         this.tabExitArmed = false;
++        const pending = this.pendingTextKey;
++        this.pendingTextKey = null;
+         if (this.composing) {
+             this.sizeComposition();
+             return;
+@@ -590,7 +598,16 @@ export class InputHandler {
+             this.sendPaste(value);
+         else {
+             this.selectionActions?.clearSelection();
+-            this.onData(value);
++            // Preserve extended keyboard protocols for an ordinary text key
++            // only after the browser confirms the corresponding insertion.
++            if (pending && inputType === "insertText" && value === pending.text) {
++                if (pending.reportRelease)
++                    this.deliveredKeys.add(pending.keyId);
++                this.onData(pending.seq);
++            }
++            else {
++                this.onData(value);
++            }
+         }
+     }
+     handleMouse(event, kind) {

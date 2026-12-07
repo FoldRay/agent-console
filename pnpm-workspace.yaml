@@ -1,0 +1,7 @@
+packages:
+  - apps/*
+  - packages/*
+allowBuilds:
+  koffi: false
+patchedDependencies:
+  '@wterm/dom@0.6.1': patches/wterm-dom-0.6.1-paste.patch

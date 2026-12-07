@@ -1,0 +1,103 @@
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+  margin: 0;
+  background: var(--af-bg);
+  color: var(--af-ink);
+  font-family: var(--af-font-sans);
+  font-size: 13.5px;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+a {
+  color: var(--af-brand);
+  text-decoration: none;
+}
+
+a:hover {
+  color: var(--af-brand-ink);
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--af-brand);
+  outline-offset: 2px;
+}
+
+.mono-id {
+  font-family: var(--af-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.break-word {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.muted {
+  color: var(--af-muted);
+  font-size: 12.5px;
+}
+
+.stack-full {
+  width: 100%;
+}
+
+.alert-gap {
+  margin-bottom: 16px;
+}
+
+.para-tight {
+  margin-bottom: 8px;
+}
+
+.para-flush {
+  margin-bottom: 0;
+}
+
+@keyframes fleet-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.42;
+    transform: scale(0.86);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .status-tag.status-processing .dot {
+    animation: none;
+  }
+}

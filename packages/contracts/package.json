@@ -1,0 +1,14 @@
+{
+  "name": "@agent-console/contracts",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "@agent-console/config": "workspace:*"
+  },
+  "exports": "./src/index.ts"
+}

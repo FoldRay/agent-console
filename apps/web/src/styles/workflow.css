@@ -1,0 +1,294 @@
+/* ===========================
+   WORKFLOW STUDIO & REACT FLOW CANVAS
+   =========================== */
+
+.studio-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 16px;
+  align-items: start;
+}
+
+.canvas-card {
+  overflow: hidden;
+}
+
+.graph-canvas {
+  position: relative;
+  height: clamp(420px, calc(100dvh - 260px), 840px);
+  background: var(--af-surface-subtle);
+}
+
+.graph-canvas .react-flow__attribution {
+  display: none;
+}
+
+.graph-canvas .react-flow__node {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  width: auto;
+}
+
+.graph-canvas .react-flow__handle {
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--af-panel);
+  background: var(--af-brand);
+  transition: transform 0.12s ease;
+}
+
+.graph-canvas .react-flow__handle:hover {
+  transform: scale(1.25);
+}
+
+.flow-node {
+  width: 224px;
+  padding: 13px 15px;
+  border-radius: var(--af-radius);
+  background: var(--af-panel);
+  border: 1px solid var(--af-line);
+  box-shadow: var(--af-shadow-sm);
+  text-align: left;
+  cursor: grab;
+  user-select: none;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.flow-node:hover {
+  border-color: var(--af-border-hover);
+}
+
+.flow-node.selected {
+  border-color: var(--af-brand);
+  box-shadow: 0 0 0 3px var(--af-brand-soft);
+}
+
+.flow-node-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.node-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--af-radius-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--af-brand-soft);
+  color: var(--af-brand-ink);
+  font-size: 13px;
+}
+
+.node-number {
+  color: var(--af-faint);
+  font-family: var(--af-font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+
+.flow-node strong {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 630;
+  color: var(--af-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.flow-node p {
+  margin: 3px 0 9px;
+  color: var(--af-muted);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.flow-agent {
+  display: inline-block;
+  max-width: 100%;
+  padding: 2px 7px;
+  border-radius: var(--af-radius-sm);
+  background: var(--af-rail);
+  border: 1px solid var(--af-line);
+  color: var(--af-ink-2);
+  font-family: var(--af-font-mono);
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fleet-edge.muted path {
+  opacity: 0.35;
+}
+
+.edge-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border-radius: var(--af-radius);
+  background: var(--af-glass-float);
+  border: 1px solid var(--af-line);
+  box-shadow: var(--af-shadow-md);
+  font-size: 12px;
+}
+
+.react-flow__panel.canvas-zoom-bar {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--af-radius);
+  border: 1px solid var(--af-line);
+  background: var(--af-glass-float);
+  box-shadow: var(--af-shadow-sm);
+  overflow: hidden;
+  margin: 12px;
+}
+
+.zoom-btn {
+  height: 28px;
+  min-width: 28px;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--af-ink-2);
+  font-size: 13px;
+  font-weight: 560;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.zoom-btn:hover:not(:disabled) {
+  background: var(--af-neutral-bg);
+  color: var(--af-ink);
+}
+
+.zoom-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.zoom-percent {
+  padding: 0 9px;
+  border-inline: 1px solid var(--af-line-soft);
+  font-family: var(--af-font-mono);
+  font-size: 12px;
+  font-weight: 560;
+  color: var(--af-ink-2);
+  font-variant-numeric: tabular-nums;
+  line-height: 28px;
+}
+
+.zoom-fit-btn {
+  border-left: 1px solid var(--af-line-soft);
+  font-size: 12px;
+}
+
+.artifact-output-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.artifact-output-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.canvas-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.canvas-empty .ant-empty,
+.canvas-empty .ant-btn {
+  pointer-events: auto;
+}
+
+.canvas-footer {
+  display: flex;
+  justify-content: space-between;
+  padding: 9px 16px;
+  border-top: 1px solid var(--af-line-soft);
+  color: var(--af-muted);
+  font-size: 12px;
+  background: var(--af-panel);
+}
+
+.node-properties {
+  max-height: calc(100dvh - 200px);
+  overflow-y: auto;
+}
+
+.node-property-groups .ant-form-item:last-child {
+  margin-bottom: 0;
+}
+
+.role-preview {
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  border-radius: var(--af-radius);
+  background: var(--af-rail);
+  border: 1px solid var(--af-line-soft);
+  font-size: 12.5px;
+}
+
+.role-preview details {
+  margin-top: 6px;
+}
+
+.role-preview summary {
+  cursor: pointer;
+  color: var(--af-brand);
+  font-weight: 560;
+}
+
+.role-preview p {
+  margin: 6px 0 0;
+  white-space: pre-wrap;
+  color: var(--af-ink-2);
+  font-size: 12px;
+}
+
+.property-hint {
+  padding: 28px 14px;
+  text-align: center;
+  color: var(--af-muted);
+}
+
+.property-hint .anticon {
+  font-size: 24px;
+  color: var(--af-brand);
+  margin-bottom: 8px;
+}
+
+@media (max-width: 1199px) {
+  .studio-grid {
+    grid-template-columns: minmax(0, 1fr) 292px;
+  }
+}
+
+@media (max-width: 991px) {
+  .studio-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .node-properties {
+    max-height: none;
+  }
+}

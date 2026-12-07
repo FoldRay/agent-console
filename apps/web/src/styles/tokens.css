@@ -1,0 +1,89 @@
+:root {
+  /* Surfaces & hairlines */
+  --af-bg: #f3f5f4;
+  --af-panel: #ffffff;
+  --af-rail: #fbfcfb;
+  --af-surface-subtle: #f8faf9;
+  --af-surface-hover: #f7faf8;
+  --af-neutral-bg: #eef2ef;
+  --af-line: #e2e8e4;
+  --af-line-soft: #edf1ee;
+  --af-border-hover: #b8cac4;
+  --af-border-dashed: #b9c9c3;
+  --af-divider-dot: #b8c4be;
+  --af-glass-topbar: rgba(255, 255, 255, 0.92);
+  --af-glass-float: rgba(255, 255, 255, 0.96);
+  --af-scrim: rgba(16, 26, 22, 0.36);
+
+  /* Ink hierarchy */
+  --af-ink: #16211d;
+  --af-ink-2: #4b5b54;
+  --af-muted: #5b6a63;
+  --af-faint: #69776f;
+  --af-on-brand: #ffffff;
+
+  /* Brand accents (Mineral Teal) */
+  --af-brand: #087f75;
+  --af-brand-hover: #0a9387;
+  --af-brand-ink: #075e57;
+  --af-brand-deep: #06423d;
+  --af-brand-soft: #e7f2ef;
+  --af-brand-wash: #f1f7f5;
+  --af-brand-tint: #f2f8f5;
+  --af-brand-line: #b7d8d2;
+  --af-brand-border: #c5ded9;
+  --af-brand-border-soft: #cfe3df;
+  --af-brand-subtle-hover: rgba(8, 127, 117, 0.05);
+
+  /* Semantic status */
+  --af-green: #05603a;
+  --af-green-dot: #109868;
+  --af-green-bg: #e8f5ee;
+  --af-green-line: #bbe0cc;
+
+  --af-amber: #8a4b00;
+  --af-amber-dot: #d97706;
+  --af-amber-bg: #fdf4e3;
+  --af-amber-line: #f3d59b;
+  --af-amber-surface: #fffdf8;
+  --af-amber-divider: #f5e2b8;
+  --af-amber-row-line: #f5e6c8;
+
+  --af-red: #a3221b;
+  --af-red-bg: #fdecea;
+  --af-red-line: #f3c1bc;
+
+  --af-blue: #1d4ed8;
+  --af-blue-bg: #eaf1fe;
+  --af-blue-line: #bfd3fa;
+
+  --af-gray-dot: #9aa7a1;
+
+  /* Deep Pine code & terminal surfaces */
+  --af-code-bg: #121916;
+  --af-code-panel: #17211e;
+  --af-code-hover: #1f2d28;
+  --af-code-line: #263530;
+  --af-code-ink: #e6efec;
+  --af-code-muted: #93a79f;
+  --af-ansi-teal: #5cd6c8;
+  --af-ansi-amber: #f3d59b;
+  --af-ansi-danger: #f8b4b0;
+
+  /* Session fallback notice backdrop */
+  --af-notice-backdrop: #f5f7fa;
+
+  /* Radii & shadows */
+  --af-radius-sm: 6px;
+  --af-radius: 8px;
+  --af-radius-lg: 14px;
+  --af-shadow-sm: 0 1px 2px rgba(22, 33, 29, 0.04);
+  --af-shadow-md: 0 6px 20px rgba(22, 33, 29, 0.07);
+  --af-shadow-lg: 0 16px 36px rgba(22, 33, 29, 0.12);
+
+  /* Typography & layout geometry */
+  --af-font-sans: "PingFang SC", "Hiragino Sans GB", "Source Han Sans SC",
+    "Noto Sans CJK SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
+  --af-font-mono: "SFMono-Regular", "JetBrains Mono", "Menlo", "Consolas", monospace;
+  --af-topbar-h: 56px;
+}

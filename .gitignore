@@ -1,0 +1,11 @@
+node_modules/
+dist/
+coverage/
+.pnpm-store/
+.env
+.env.*
+!.env.example
+*.tsbuildinfo
+.DS_Store
+.agent-console/
+output/playwright/

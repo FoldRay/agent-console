@@ -1,0 +1,33 @@
+{
+  "name": "@agent-console/cli",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "dev": "node bin/run.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@agent-console/contracts": "workspace:*",
+    "@agent-console/local-runtime": "workspace:*",
+    "@inquirer/prompts": "^8.7.2",
+    "@oclif/core": "^5.0.0"
+  },
+  "devDependencies": {
+    "@agent-console/config": "workspace:*",
+    "@types/node": "^24.13.5"
+  },
+  "bin": {
+    "fleet": "./bin/run.mjs"
+  },
+  "oclif": {
+    "bin": "fleet",
+    "topicSeparator": " ",
+    "commands": {
+      "strategy": "explicit",
+      "target": "./src/commands.ts",
+      "identifier": "COMMANDS"
+    }
+  }
+}

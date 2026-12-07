@@ -1,0 +1,17 @@
+{
+  "name": "@agent-console/workflow",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@agent-console/contracts": "workspace:*"
+  },
+  "devDependencies": {
+    "@agent-console/config": "workspace:*"
+  },
+  "exports": "./src/index.ts"
+}

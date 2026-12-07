@@ -1,0 +1,10 @@
+{
+  "extends": "@agent-console/config/tsconfig/node.json",
+  "include": [
+    "src/**/*.ts",
+    "src/**/*.tsx"
+  ],
+  "compilerOptions": {
+    "allowImportingTsExtensions": true
+  }
+}

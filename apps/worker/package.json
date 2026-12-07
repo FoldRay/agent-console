@@ -1,0 +1,19 @@
+{
+  "name": "@agent-console/worker",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@agent-console/contracts": "workspace:*",
+    "@agent-console/workflow": "workspace:*",
+    "@agent-console/adapters": "workspace:*",
+    "@agent-console/orchestration": "workspace:*"
+  },
+  "devDependencies": {
+    "@agent-console/config": "workspace:*"
+  }
+}

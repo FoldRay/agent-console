@@ -1,0 +1,26 @@
+{
+  "name": "agent-console",
+  "version": "0.0.0",
+  "private": true,
+  "packageManager": "pnpm@11.22.0",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "scripts": {
+    "start": "node scripts/start.mjs",
+    "connect": "node scripts/connect.mjs",
+    "fleet": "node apps/cli/bin/run.mjs",
+    "build": "pnpm --filter @agent-console/web build",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "test": "pnpm -r --if-present test",
+    "lint:ui": "impeccable detect apps/web/index.html apps/web/src",
+    "check:ui": "pnpm lint:ui && playwright install --only-shell --no-remove chromium && pnpm test:browser",
+    "test:browser": "node scripts/test-browser.mjs",
+    "device": "node apps/daemon/src/index.ts --foreground"
+  },
+  "devDependencies": {
+    "impeccable": "4.1.0",
+    "playwright": "1.65.2",
+    "typescript": "7.0.2"
+  }
+}
