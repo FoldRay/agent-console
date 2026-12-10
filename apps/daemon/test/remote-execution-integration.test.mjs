@@ -112,7 +112,11 @@ for(const mode of ['basic','codex','claude','development'])test(`paired daemon $
    assert.match((await remote('artifact',{taskId:'task'})).text,/Fixed add/);
    writeFileSync(join(directory,'runtime.conf'),'updated dependency');
    await assert.rejects(local('execution','authorize','agent','--agent-revision','2','--revision','1','--workspace','work','--tool-profile','workspace_development_v1'),error=>{
-     const result=JSON.parse(error.stdout);assert.equal(result.error.code,'runtime_read_roots_changed');assert.match(result.error.message,/configure runtime read paths/);return true;
+     const {error:failure}=JSON.parse(error.stdout);
+     assert.equal(failure.code,'runtime_read_roots_changed');
+     assert.equal(failure.retryable,false);
+     assert.match(failure.message,/pnpm fleet agents runtime configure/);
+     return true;
    });
    await local('agents','runtime','configure','agent','--revision','2','--clear');await until(()=>latest?.agents.length===0);
    await remote('submit-agent',input,'execution_authorization_changed');assert.equal((await remote('status',{commandId:'dev-command'})).status,'exit_recorded');

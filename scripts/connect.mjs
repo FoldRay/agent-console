@@ -40,10 +40,14 @@ async function main() {
     for (const [index, registration] of registrations.entries()) {
       const agent = await request({operation:'agent.register', payload:registration});
       const id = agent.registrationId;
-      if (!agent.enabled || agent.probe.status !== 'entry_checked') throw Error('Agent 入口不可用：'+id+' · '+(agent.probe.diagnostic ?? agent.probe.status));
-      if (scopes[index] === 'terminal') {
-        const status = await request({operation:'terminal.list', payload:{}});
-        const prior = status.grants.find(grant => grant.registrationId === id);
+      const scope = scopes[index];
+      if (!agent.enabled || agent.removal) throw Error('Agent 登记已停用 · ' + id);
+      const terminal = scope === 'terminal' ? await request({operation:'terminal.list', payload:{}}) : undefined;
+      if (terminal?.personalEntryPolicy !== 'registered_command' && agent.probe.status !== 'entry_checked') {
+        throw Error('Agent 任务接口检查未通过 · ' + id + ' · ' + (agent.probe.diagnostic ?? agent.probe.status));
+      }
+      if (scope === 'terminal') {
+        const prior = terminal.grants.find(grant => grant.registrationId === id);
         await authorizeTerminal(id, request, {workspaces:[workspaceId], revision:prior?.revision ?? 0, interactive:false});
       } else {
         const grants = await request({operation:'execution.list', payload:{}});
@@ -54,7 +58,7 @@ async function main() {
           registrationId:id, agentRevision:agent.revision, expectedRevision:prior?.revision ?? 0, expectedTarget:target, workspaceIds:[workspaceId],
         }});
       }
-      console.log((scopes[index] === 'terminal' ? '已授权交互终端  ' : '已授权任务调度  ') + id);
+      console.log((scope === 'terminal' ? '已授权交互终端  ' : '已授权任务调度  ') + id);
     }
   } finally { client.close(); }
 }

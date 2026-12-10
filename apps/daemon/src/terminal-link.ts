@@ -1,7 +1,7 @@
 import { terminalImagePaste } from '@agent-console/adapters';
 import { terminalImageReceiver } from './terminal-images.ts';
 import { createHash } from 'node:crypto';
-import { realpathSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -9,14 +9,26 @@ import type { Readable, Writable } from 'node:stream';
 import { WebSocket } from 'ws';
 import { isTerminalAgentKind, parseTerminalControl, parseTerminalTargets, terminalInstance, TERMINAL_PROTOCOL, TERMINAL_FRAME_BYTES } from '@agent-console/contracts';
 import type { ExecutionTarget, TerminalTarget, TerminalEvent } from '@agent-console/contracts';
-import { agentFileIdentity } from '@agent-console/local-runtime';
-import type { DaemonStore } from '@agent-console/local-runtime';
+import { agentFileIdentity, type AgentRegistration, type DaemonStore } from '@agent-console/local-runtime';
 import type { ExecutionPublication } from './execution-publication.ts';
 import type { PlatformPairing } from './platform-pairing.ts';
 
 type LocalTarget = Omit<TerminalTarget, 'instances'|'historyCount'> & { personal: boolean; revision: number; target: ExecutionTarget };
 const digest = (parts: unknown[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 const helper = fileURLToPath(new URL('./terminal-pty.py', import.meta.url));
+
+function terminalExecutable(entry: AgentRegistration, personal: boolean): string | undefined {
+  try {
+    const file = realpathSync(entry.nativeCommand.file);
+    if (personal) {
+      if (!statSync(file).isFile()) return;
+      accessSync(file, constants.X_OK);
+    } else if (file !== entry.probe.resolvedFile || agentFileIdentity(file) !== entry.probe.fingerprint) {
+      return;
+    }
+    return file;
+  } catch { return; }
+}
 
 function parseInventory(output: string, scope: LocalTarget[]) {
   const rows = JSON.parse(output);
@@ -107,23 +119,18 @@ export function startTerminalLink(directory: string, platform: PlatformPairing, 
         } catch {send({type:'history',id,error:'terminal_denied'});}
       });
   }
-  function entryMatches(entry: ReturnType<typeof store.agents.get>) {
-    try {
-      return !!entry.probe.resolvedFile && realpathSync(entry.nativeCommand.file) === entry.probe.resolvedFile &&
-        agentFileIdentity(entry.probe.resolvedFile) === entry.probe.fingerprint;
-    } catch { return false; }
-  }
   function requireEntry(resource: LocalTarget) {
     const grant = publication.requireTerminal(resource.registrationId, resource.revision, resource.target, resource.workspaceId, resource.personal);
     const entry=store.agents.get(resource.registrationId);
-    if (!isTerminalAgentKind(entry.agentKind) || resource.unavailable || !entryMatches(entry)) throw Error('terminal_denied');
-    return { entry, cwd:grant.roots.find(root => root.workspaceId === resource.workspaceId)!.directory };
+    const file = terminalExecutable(entry, resource.personal);
+    if (!file || !isTerminalAgentKind(entry.agentKind) || resource.unavailable) throw Error('terminal_denied');
+    return { entry, file, cwd:grant.roots.find(root => root.workspaceId === resource.workspaceId)!.directory };
   }
   function attach(id: string, resource: LocalTarget, create: boolean, instance: string) {
-    const { entry, cwd } = requireEntry(resource);
+    const { entry, file, cwd } = requireEntry(resource);
     if ([...channels.values()].some(channel => channel.targetId === resource.id && channel.instance === instance) || channels.size >= 32) throw Error('terminal_busy');
     writeFileSync(tmuxConfig, 'set -gw remain-on-exit on\nset -g status off\nset -g prefix None\nset -g prefix2 None\nunbind-key -a -T root\nset -g update-environment ""\n', {mode:0o600});
-    const child = spawn('python3', ['-I',helper,socketName,tmuxConfig,create?'create':'attach',resource.id,instance,cwd,entry.probe.resolvedFile!,...entry.nativeCommand.args],
+    const child = spawn('python3', ['-I',helper,socketName,tmuxConfig,create?'create':'attach',resource.id,instance,cwd,file,...entry.nativeCommand.args],
       {stdio:['pipe','pipe','ignore','pipe','pipe']});
     const control = child.stdio[3] as Writable;
     const channel = { targetId:resource.id,instance,input:child.stdin!,control,image:terminalImageReceiver(directory, resource.id, instance),detach() { child.stdin!.destroy();control.destroy();child.kill(); } };
@@ -152,7 +159,7 @@ export function startTerminalLink(directory: string, platform: PlatformPairing, 
       for (const grant of publication.terminalGrants(target)) {
         const entry = store.agents.get(grant.registrationId);
         if (!isTerminalAgentKind(entry.agentKind)) continue;
-        const availability = entryMatches(entry) ? {} : {unavailable:'entry_changed' as const};
+        const availability = terminalExecutable(entry,grant.personal) ? {} : {unavailable:'entry_changed' as const};
         for (const workspaceId of grant.workspaceIds) {
           const key = [target,grant.registrationId,grant.revision,workspaceId];
           const id = digest(grant.personal ? ['personal_terminal', ...key] : key);

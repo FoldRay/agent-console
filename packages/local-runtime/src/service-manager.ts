@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { ServiceError, ServiceState, serviceOperationLock } from './service-state.ts';
-import type { ServiceDefinition, ServiceRecord } from './service-state.ts';
+import type { ServiceDefinition, ServiceOperation, ServiceRecord } from './service-state.ts';
 import { createServiceBackend } from './service-backend.ts';
 import type { ServiceBackend } from './service-backend.ts';
 import { connectDaemonControl, readDaemonDescriptor } from './daemon-channel.ts';
@@ -155,21 +155,31 @@ export class ServiceManager {
     } finally { state.close(); }
   }
   async status() {
-    if (!existsSync(join(this.directory, 'service.sqlite'))) return { installation: 'not_installed', stateSource: 'local_service_state', observedAt: new Date().toISOString(), platformConnection: 'not_checked' };
-    const state = this.#open(); let record, operation;
-    try { record = state.get(); operation = record ? state.operation(record.requestId) : null; } finally { state.close(); }
-    if (!record) return { installation: 'not_installed', stateSource: 'local_service_state', observedAt: new Date().toISOString(), platformConnection: 'not_checked' };
-    let backend: unknown, daemon: unknown, recovery: unknown;
+    let record: ServiceRecord | null = null, operation: ServiceOperation | null = null;
+    if (existsSync(join(this.directory, 'service.sqlite'))) {
+      const state = new ServiceState(this.directory, {readOnly:true});
+      try {
+        record = state.get();
+        if (record && state.hasOperationHistory()) operation = state.operation(record.requestId);
+      } finally { state.close(); }
+    }
+    // A node launched by pnpm start or pnpm device has no OS service registration.
+    let daemon;
+    try {
+      const client = await connectDaemonControl(readDaemonDescriptor(this.directory));
+      try {
+        const snapshot = await client.request<{phase:string}>({operation:'daemon.lifecycle', payload:{}});
+        daemon = {reachable:true as const, stateSource:'authenticated_ipc', snapshot};
+      } finally { client.close(); }
+    } catch { daemon = {reachable:false as const, stateSource:'authenticated_ipc', execution:'unknown'}; }
+    const status = {stateSource:'local_service_state', observedAt:new Date().toISOString(), platformConnection:'not_checked', daemon};
+    if (!record) return {...status, installation:'not_installed'};
+    let backend: unknown, recovery: unknown;
     try { recovery = await this.#backend(record.definition).recoveryStatus(); }
     catch { recovery = { registered: null, process: 'unknown', stateSource: 'os_backend' }; }
     try { backend = await this.#backend(record.definition).status(); }
     catch (error) { backend = { stateSource: 'os_backend', registered: null, process: 'unknown', reason: error instanceof ServiceError ? error.message : 'backend_unavailable' }; }
-    try {
-      const client = await connectDaemonControl(readDaemonDescriptor(this.directory));
-      try { daemon = { reachable: true, stateSource: 'authenticated_ipc', snapshot: await client.request({ operation: 'daemon.lifecycle', payload: {} }) }; }
-      finally { client.close(); }
-    } catch { daemon = { reachable: false, stateSource: 'authenticated_ipc', execution: 'unknown' }; }
-    return { ...publicRecord(record), stateSource: 'local_service_state', observedAt: new Date().toISOString(), observationIsHistorical: true, operation, recovery, backend, daemon, platformConnection: 'not_checked' };
+    return { ...publicRecord(record), ...status, observationIsHistorical: true, operation, recovery, backend };
   }
   async wait(request: { revision: number; requestId: string; desired: ServiceRecord['desired'] }, timeoutMs: number) {
     if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 120000) throw new ServiceError('invalid_service_timeout', 2);

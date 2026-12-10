@@ -28,7 +28,7 @@ export class ExecutionPublication {
   }
   authorizeTerminal(raw: TerminalAuthorize) {
     const input = {...parseTerminalAuthorize(raw), interactiveTerminal: true as const};
-    const {target, roots} = this.checkAuthorization(input);
+    const {target, roots} = this.checkAuthorization(input, true);
     const old = this.store.personal.get(input.registrationId);
     if (old?.diagnostic === 'execution_authorization_changed') {
       for (const root of roots) {
@@ -38,16 +38,16 @@ export class ExecutionPublication {
       }
     }
     // Repeating an identical owner grant must not orphan its tmux instances.
-    if (old?.enabled && old.revision === input.expectedRevision && old.agentRevision === input.agentRevision &&
+    if (old?.enabled && old.revision === input.expectedRevision &&
         JSON.stringify(old.workspaceIds) === JSON.stringify(input.workspaceIds)) return personalView(old);
     return personalView(this.store.personal.authorize(input, target, roots));
   }
-  private checkAuthorization(input: ExecutionAuthorize) {
+  private checkAuthorization(input: ExecutionAuthorize, personal = false) {
     this.reconcile();
     const target=this.target(true);if(!target)throw new ExecutionGrantError('platform_pairing_required');
     if(input.expectedTarget&&!sameExecutionTarget(input.expectedTarget,target))throw new ExecutionGrantError('execution_authorization_changed');
     const agent=this.daemon.agents.get(input.registrationId);
-    if(!agent.enabled||agent.revision!==input.agentRevision||agent.probe.status!=='entry_checked')throw new ExecutionGrantError('execution_authorization_changed');
+    if(!agent.enabled||agent.removal||agent.revision!==input.agentRevision||(!personal&&agent.probe.status!=='entry_checked'))throw new ExecutionGrantError('execution_authorization_changed');
     if(input.interactiveTerminal && (!isTerminalAgentKind(agent.agentKind)||process.platform==='win32'))throw new ExecutionGrantError('terminal_unsupported');
     if(effectiveToolProfile(input.toolProfile)==='workspace_development_v1')requireDevelopmentCapability(agent);
     const roots=input.workspaceIds.map(workspaceId=>{
@@ -59,11 +59,13 @@ export class ExecutionPublication {
     });
     return {target, roots};
   }
-  private valid(grant:ExecutionGrant,target:ExecutionTarget|null):boolean {
+  private valid(grant:ExecutionGrant,target:ExecutionTarget|null, personal=false):boolean {
     if(!target||!sameExecutionTarget(grant.target,target))return false;
     try{
       const agent=this.daemon.agents.get(grant.registrationId);
-      if(!agent.enabled||agent.revision!==grant.agentRevision||agent.probe.status!=='entry_checked')return false;
+      if(personal) {
+        if(!this.daemon.agents.permitsPersonalTerminal(agent,grant.agentRevision))return false;
+      } else if(!agent.enabled||agent.revision!==grant.agentRevision||agent.probe.status!=='entry_checked')return false;
       if(effectiveToolProfile(grant.toolProfile)==='workspace_development_v1')requireDevelopmentCapability(agent);
       return grant.roots.every(root=>{const workspace=this.daemon.workspaces.grant(root.workspaceId);return agent.workspaceIds.includes(root.workspaceId)&&workspace.enabled&&workspace.identity===root.grantIdentity&&workspace.repository===root.directory&&realpathSync(root.directory)===root.directory&&directoryIdentity(root.directory)===root.identity;});
     }catch{return false;}
@@ -72,7 +74,7 @@ export class ExecutionPublication {
     const target=this.target();
     for(const grant of this.store.all())if(grant.enabled&&!this.valid(grant,target))this.store.revoke(grant.registrationId,grant.revision,'execution_authorization_changed');
     for (const grant of this.store.personal.all()) {
-      if (grant.enabled && (!this.valid(grant,target) || this.store.get(grant.registrationId)?.enabled))
+      if (grant.enabled && (!this.valid(grant,target,true) || this.store.get(grant.registrationId)?.enabled))
         this.store.personal.revoke(grant.registrationId,grant.revision,'execution_authorization_changed');
     }
   }
@@ -107,7 +109,7 @@ export class ExecutionPublication {
     this.requireTarget(target);
     const grant = (personal ? this.store.personal : this.store).get(id);
     if (!grant?.enabled || !grant.interactiveTerminal || grant.revision !== revision ||
-        !grant.workspaceIds.includes(workspaceId) || !this.valid(grant,target) ||
+        !grant.workspaceIds.includes(workspaceId) || !this.valid(grant,target,personal) ||
         (personal && this.store.get(id)?.enabled)) throw new ExecutionGrantError('terminal_denied');
     return grant;
   }

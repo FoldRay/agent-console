@@ -29,6 +29,7 @@ export const agentSchema = `
 CREATE TABLE IF NOT EXISTS agent_registrations(registration_id TEXT PRIMARY KEY,config TEXT NOT NULL,record TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS agent_starts(command_id TEXT PRIMARY KEY REFERENCES start_commands(command_id),registration_id TEXT NOT NULL REFERENCES agent_registrations(registration_id),record TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS agent_audit(seq INTEGER PRIMARY KEY,registration_id TEXT NOT NULL,kind TEXT NOT NULL,record TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS agent_last_disable ON agent_audit(registration_id,seq DESC) WHERE kind='disabled';
 `;
 export class AgentStore {
   #db: DatabaseSync; #workspaces: WorkspaceStore;
@@ -42,6 +43,14 @@ export class AgentStore {
     const row = this.#db.prepare('SELECT record FROM agent_registrations WHERE registration_id=?').get(id);
     if (!row) throw new AgentRegistrationError('agent_not_registered');
     return currentRegistration(JSON.parse(String(row.record)));
+  }
+  /** Registration config is immutable; an explicit disable ends the old owner's terminal grant. */
+  permitsPersonalTerminal(agent: AgentRegistration, grantedRevision: number): boolean {
+    if (!agent.enabled || agent.removal || grantedRevision > agent.revision) return false;
+    if (grantedRevision === agent.revision) return true;
+    const row = this.#db.prepare(`SELECT json_extract(record,'$.value.revision') AS revision FROM agent_audit
+      WHERE registration_id=? AND kind='disabled' ORDER BY seq DESC LIMIT 1`).get(agent.registrationId);
+    return !row || Number(row.revision) < grantedRevision;
   }
   matching(config: AgentRegistrationInput): AgentRegistration | null {
     const row = this.#db.prepare('SELECT config,record FROM agent_registrations WHERE registration_id=?').get(config.registrationId);

@@ -11,7 +11,29 @@ const invalid = new Set(['sandbox_probe_model_unsupported','sandbox_probe_model_
   'workspace_not_registered', 'workspace_registration_conflict', 'directory_workspace_contains_git', 'registration_conflict', 'registration_changed', 'agent_not_registered',
   'task_not_found', 'task_not_started', 'invalid_cursor', 'unknown_host', 'control_limit', 'invalid_repository', 'repository_not_root',
   'invalid_workspace_id', 'invalid_workspace_input', 'repository_root_required', 'workspace_root_overlap', 'invalid_agent_command', 'absolute_executable_required', 'start_not_found']);
-export function cliError(error: unknown) {
+const errorMessages: Record<string, string> = {
+  agent_enable_failed: '入口检查失败。请用 pnpm fleet agents inspect 核对入口和当前修订号，修复后再启用。',
+  setup_config_required: '脚本和非交互终端请提供 --config <plan.json>。在交互终端运行 pnpm fleet setup 可使用向导。',
+  setup_plan_write_failed: '接入计划未能保存。请核对节点目录中的 setup-plan.json 后继续。',
+  agent_environment_action_required: '本机沙箱依赖需要处理。按诊断报告的提示配置后，再运行 pnpm fleet agents doctor。',
+  sandbox_probe_model_consent_required: 'Claude 沙箱验证会使用本机模型账号。允许本次检查时请加 --allow-model，最多 2 轮、120 秒。',
+  development_sandbox_verification_required: '请用 pnpm fleet agents verify-sandbox 验证当前登记和修订号后再开通开发执行权限。',
+  runtime_read_roots_changed: '运行时读取路径已变化。用 pnpm fleet agents runtime inspect 核对路径，再用 pnpm fleet agents runtime configure 更新配置。重新验证沙箱后可恢复任务授权。',
+  agent_sandbox_check_failed: '沙箱检查未通过。请查看本次检查结果。',
+  doctor_checks_failed: '本机有必需检查未通过。',
+  service_wait_timeout: '等待服务操作超时。用 pnpm fleet operations inspect 和原请求 ID 查看进度。',
+  invalid_daemon_descriptor: '本机服务连接信息无效。请用 pnpm fleet daemon status 核对服务和节点目录。',
+  agent_not_registered: '找不到这个登记 ID。运行 pnpm fleet agents list 查看本机 Agent。',
+  workspace_not_registered: '找不到这个工作区。运行 pnpm fleet workspaces list 查看可用 ID。',
+  observation_not_enabled: '请用 pnpm fleet observe inspect 核对该 Agent 的采集授权。',
+  registration_changed: '登记修订号已变化。请用 pnpm fleet agents inspect 核对最新修订号。',
+};
+// A lost reply can follow a committed change. Only these side-effect-free queries are safe to repeat.
+const repeatableQueries = new Set(['runtime', 'doctor', 'daemon:status', 'workspaces:list', 'workspaces:inspect',
+  'agents:list', 'agents:inspect', 'agents:doctor', 'agents:runtime:inspect', 'terminal:list', 'execution:list',
+  'platform:status', 'platform:inspect', 'observe:inspect', 'observe:list', 'observe:hook-config', 'skills:list', 'tasks:list',
+  'tasks:attempts', 'tasks:inspect', 'logs', 'starts:inspect', 'operations:inspect']);
+export function cliError(error: unknown, command?: string) {
   let code = 'command_failed', exitCode = 1;
   let details: unknown;
   if (error instanceof ServiceError) {
@@ -31,10 +53,16 @@ export function cliError(error: unknown) {
   }
   else if (error instanceof Error && error.name === 'ExitPromptError') { code = 'interrupted'; exitCode = 130; }
   else if (error instanceof Errors.CLIError) { code = 'invalid_arguments'; exitCode = 2; }
-  const message = code === 'agent_enable_failed' ? 'Entry check failed; the registration remains disabled. Inspect error.details.registration and retry with its current revision after fixing the entry.' : code === 'setup_config_required' ? 'Use setup --config <plan.json> with --json/--no-interactive or outside a TTY. In a terminal, omit --config to start the wizard.' : code === 'setup_plan_write_failed' ? 'The setup plan could not be saved without overwriting an existing file. Inspect setup-plan.json in the data directory before retrying.' : code === 'agent_environment_action_required' ? '本机 Agent 的沙箱环境尚未就绪。请按 error.details.checks 中的 nextAction 完成一次性配置，再运行 agents doctor；检查不调用模型或修改系统。' : code === 'sandbox_probe_model_consent_required' ? 'Claude sandbox verification uses the local model account. Add --allow-model for one bounded check (up to 2 turns/120 seconds); no execution grant is created.' : code === 'development_sandbox_verification_required' ? 'Run fleet agents verify-sandbox for this registration and its current revision before authorizing development execution.' : code === 'runtime_read_roots_changed' ? 'A configured runtime dependency changed. Inspect and explicitly configure runtime read paths again, then verify the sandbox and reauthorize execution.' : code === 'agent_sandbox_check_failed' ? 'Sandbox check did not pass. Inspect error.details.registration.sandboxCheck; no execution authorization was changed.' : code === 'doctor_checks_failed' ? 'Required local checks failed. Review error.details.checks and their nextAction values.' : exitCode === 5 ? 'Daemon connection unavailable or reply lost. Do not automatically repeat a write; inspect the same resource ID first.'
-    : exitCode === 2 ? 'Check command arguments, resource ID and revision. Use the command with --help.'
-    : exitCode === 3 ? 'Local authorization or Task/Attempt scope rejected the request.'
-    : exitCode === 130 ? 'CLI observation interrupted; no task cancellation was sent. Inspect the same resource ID before repeating a write.'
-    : exitCode === 4 ? 'Operation is not supported by this daemon.' : 'Command failed; inspect local daemon diagnostics.';
-  return { exitCode, error: { code, message, retryable: exitCode === 5 && details === undefined, ...(details === undefined ? {} : { details }) } };
+  const query = repeatableQueries.has(command ?? '');
+  const byExit: Record<number, string> = {
+    2: '请核对参数、资源 ID 和修订号。命令的 --help 提供完整用法。',
+    3: '当前本机授权或任务范围不允许此操作。请核对 Agent 和工作区。',
+    4: '当前后台服务不支持此操作。用 pnpm fleet runtime 和 pnpm fleet daemon status 核对客户端与服务。',
+    5: query ? '查询未收到答复。请确认后台服务和节点目录后重试。'
+      : '操作结果未确认。请先用对应的 inspect 或 status 命令核对原请求，再决定是否重试。',
+    130: 'CLI 已中断等待。请按原资源 ID 查询任务或服务状态。',
+  };
+  const message = errorMessages[code] ?? byExit[exitCode] ?? '命令未完成。请运行 pnpm fleet doctor 查看本机诊断。';
+  return { exitCode, error: { code, message, retryable: exitCode === 5 && details === undefined && query,
+    ...(details === undefined ? {} : { details }) } };
 }

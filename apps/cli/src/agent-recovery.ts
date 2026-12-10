@@ -5,6 +5,7 @@ import type {AgentRegistration} from '@agent-console/local-runtime';
 import {ServiceError} from '@agent-console/local-runtime/service-error';
 import {codexHookConfig} from './codex-hook.ts';
 import {CliFailure} from './errors.ts';
+import {workspaceTerminalStatus, type TerminalStatus} from './terminal.ts';
 
 type Grant={registrationId:string;agentRevision:number;revision:number;enabled:boolean;diagnostic:string|null;workspaceIds:string[];toolProfile?:ToolProfile;interactiveTerminal?:true;target:ExecutionTarget};
 type Observation=Omit<Grant,'target'|'toolProfile'>&{includeTitles:boolean;codexHooks?:boolean};
@@ -21,7 +22,7 @@ export async function recoverAgent(directory:string,id:string,options:RecoveryOp
  const execution=async()=>(await request<Grant[]>({operation:'execution.list',payload:{}})).find(g=>g.registrationId===id);
  const personal = async () => {
    try {
-     return (await request<{grants:Grant[]}>({operation:'terminal.list',payload:{}})).grants.find(g=>g.registrationId===id);
+     return await request<TerminalStatus>({operation:'terminal.list',payload:{}});
    } catch (error) {
      if (!options.terminal && error instanceof CliFailure && error.message === 'personal_terminal_unsupported') return;
      throw error;
@@ -38,7 +39,8 @@ export async function recoverAgent(directory:string,id:string,options:RecoveryOp
  try{
   let agent=await getAgent(),runtime=await getRuntime();
   const priorExecution=await execution(),priorObservation=await observation(),priorTarget=target(await platform());
-  const priorPersonal = await personal();
+  const before = await personal();
+  const priorPersonal = before?.grants.find(g=>g.registrationId===id);
   const ownerOnly = priorPersonal && !priorExecution?.enabled &&
     (priorPersonal.enabled || priorPersonal.diagnostic === 'execution_authorization_changed');
   if (options.terminal && (options.execution || options.observation || options.refreshRuntime || options.allowModel)) fail('terminal_scope_conflict');
@@ -46,18 +48,27 @@ export async function recoverAgent(directory:string,id:string,options:RecoveryOp
     if (!priorPersonal || !ownerOnly) fail('agent_recovery_terminal_not_restorable');
     if (!agent.enabled || agent.removal) fail('agent_recovery_registration_disabled');
     if (!priorTarget || !sameExecutionTarget(priorPersonal.target,priorTarget)) fail('agent_recovery_target_changed');
+    const followsCommand = before?.personalEntryPolicy === 'registered_command';
+    if (followsCommand && priorPersonal.enabled) {
+      const {revision,workspaceIds,enabled} = priorPersonal;
+      return {state:'local_authorized',registrationId:id,revision:agent.revision,nativeVersion:agent.probe.version,
+        terminal:{revision,workspaceIds,enabled},modelConsentRequired:false,steps:[],
+        nextAction:workspaceIds.map(workspace=>workspace+' · '+workspaceTerminalStatus(before,id,workspace,directory)).join('\n')};
+    }
     if (!options.apply) return {
       state:'plan',registrationId:id,agentKind:agent.agentKind,revision:agent.revision,nativeVersion:agent.probe.version,
       terminal:{revision:priorPersonal.revision,workspaceIds:priorPersonal.workspaceIds,enabled:priorPersonal.enabled},
-      modelConsentRequired:false,steps:['refresh_entry','restore_personal_terminal'],
+      modelConsentRequired:false,steps:followsCommand?['restore_personal_terminal']:['refresh_entry','restore_personal_terminal'],
       nextAction:'在原命令后加 --apply --terminal，仅恢复个人终端。',
     };
     if (!options.terminal) fail('agent_recovery_terminal_required');
-    await idle();stage='refresh';
-    agent=await request<AgentRegistration>({operation:'agent.refresh',payload:{registrationId:id,expectedRevision:agent.revision}});
-    if (agent.probe.status!=='entry_checked') fail('agent_recovery_entry_unavailable');
+    if (!followsCommand) {
+      await idle();stage='refresh';
+      agent=await request<AgentRegistration>({operation:'agent.refresh',payload:{registrationId:id,expectedRevision:agent.revision}});
+      if (agent.probe.status!=='entry_checked') fail('agent_recovery_entry_unavailable');
+    }
     stage='terminal';
-    const current = await personal();
+    const current = (await personal())?.grants.find(g=>g.registrationId===id);
     // Refresh may invalidate the old grant once. Any other revision change is a separate decision.
     const invalidated = priorPersonal.enabled && priorPersonal.agentRevision !== agent.revision;
     if (!current || current.revision !== priorPersonal.revision + Number(invalidated) ||

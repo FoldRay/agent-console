@@ -208,8 +208,8 @@ export function DeviceTerminalList({deviceId,launch,onLaunchHandled}:{
               onAssigned={id=>setPanels(all=>all.map(p=>p.key===panel?.key?{...p,instance:id}:p))}/>;
           })}
         </div> : live?.unavailable ? <>
-          <p className="terminal-empty">本机 CLI 入口已变更或不可用。请在该设备上查看恢复计划。</p>
-          <Typography.Paragraph className="observation-command" copyable><code>{`fleet agents recover ${target.registrationId} --data-dir "<节点数据目录>"`}</code></Typography.Paragraph>
+          <p className="terminal-empty">这台设备暂时无法启动 {terminalAgentName(target) || target.registrationId}。在设备上运行以下命令查看工作区状态。</p>
+          <Typography.Paragraph className="observation-command" copyable><code>pnpm fleet agents list</code></Typography.Paragraph>
         </> : <p className="terminal-empty">暂无运行中的终端</p>}
         {live?.historyCount!==undefined && <TerminalHistory deviceId={deviceId} targetId={target.id} count={live.historyCount}/>}
       </section>;

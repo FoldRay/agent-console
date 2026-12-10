@@ -58,12 +58,13 @@ export async function diagnoseLocal(directory: string, options: DoctorOptions = 
     add('data.access', 'pass', true, 'directory_access_available', 'filesystem_access');
   } catch { add('data.access', 'fail', true, 'directory_access_unavailable', 'filesystem_access', 'Check --data-dir and access for the service owner; doctor does not create or repair directories.'); }
   try {
-    if (!existsSync(join(directory, 'service.sqlite'))) add('service.database', 'fail', true, 'service_not_installed', 'service_database', 'Use daemon install with explicit stable Node and daemon entry paths.');
-    else {
-      state = new ServiceState(directory, { readOnly: true }); record = state.get();
-      if (!record || !recordValid(record)) throw new Error();
-      add('service.database', 'pass', true, 'service_state_readable', 'service_database');
+    if (existsSync(join(directory, 'service.sqlite'))) {
+      state = new ServiceState(directory, { readOnly: true });
+      record = state.get();
+      if (record && !recordValid(record)) throw new Error();
     }
+    if (record) add('service.database', 'pass', true, 'service_state_readable', 'service_database');
+    else add('service.database', 'skipped', false, 'service_not_installed', 'service_database');
   } catch { record = null; add('service.database', 'fail', true, 'service_state_unreadable', 'service_database', 'Inspect the retained service database; do not delete task records to bypass this failure.'); }
   try {
     if (record) {
@@ -119,10 +120,12 @@ export async function diagnoseLocal(directory: string, options: DoctorOptions = 
       if (!phases.includes(String(live.phase)) || (live.revision!==null&&!Number.isSafeInteger(live.revision)) || !['running', 'stopped'].includes(String(live.desired))) throw new Error();
       observation=readObservationTransport(live.observation);
       execution=readExecutionTransport(live.execution);
-      const matches = record && live.revision === record.revision && live.desired === record.desired;
-      const ready = matches && record?.desired === 'running' && live.phase === 'running';
-      executionIdle=!!ready&&live.active===0;
-      add('daemon.ipc', ready ? 'pass' : 'fail', true, !record ? 'daemon_service_intent_unavailable' : !matches ? 'daemon_intent_mismatch' : live.phase === 'blocked' ? 'daemon_execution_blocked' : 'daemon_not_ready', 'authenticated_ipc', ready ? null : 'Inspect daemon status and pending executions; do not assume an unknown execution has stopped.');
+      const matches = record ? live.revision === record.revision && live.desired === record.desired : live.revision === null;
+      const ready = matches && live.desired === 'running' && live.phase === 'running';
+      executionIdle = ready && live.active === 0;
+      const mismatch = record ? 'daemon_intent_mismatch' : 'daemon_service_intent_unavailable';
+      const code = ready ? 'daemon_ready' : !matches ? mismatch : live.phase === 'blocked' ? 'daemon_execution_blocked' : 'daemon_not_ready';
+      add('daemon.ipc', ready ? 'pass' : 'fail', true, code, 'authenticated_ipc', ready ? null : 'Inspect daemon status and pending executions; do not assume an unknown execution has stopped.');
       try {
         const page = object(await client.request({ operation: 'agent.list', payload: { afterRegistrationId: null, limit: 64 } }));
         if (!Array.isArray(page.items) || page.items.length > 64 || !(page.nextAfterRegistrationId === null || typeof page.nextAfterRegistrationId === 'string')) throw new Error();

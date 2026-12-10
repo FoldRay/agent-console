@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import { execFileSync, fork, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, mkdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
 import { ControlInbox } from '../packages/orchestration/src/control-inbox.ts';
@@ -19,6 +19,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const temp = realpathSync(mkdtempSync(join(tmpdir(), 'agent-console-test-')));
 const data = join(temp, 'data'), workspace = join(temp, 'project');
 const fixture = join(root, 'test/fixtures/console-agent.mjs');
+const launcher = join(temp, 'codex');
 const prefix = '/api';
 const secondData = join(temp, 'device-2');
 let service, browser, secondNode;
@@ -47,8 +48,13 @@ async function shutdown(child = service) {
 }
 function connect(scope, directory = data) {
   execFileSync(process.execPath, [join(root,'scripts/connect.mjs'), 'codex',workspace,
-    '--executable',fixture,'--access',scope,'--data-dir',directory], {stdio:['ignore','inherit','inherit'], windowsHide:true});
+    '--executable',launcher,'--access',scope,'--data-dir',directory], {encoding:'utf8',stdio:['ignore','pipe','pipe'], windowsHide:true});
 }
+function cli(...args) {
+  return execFileSync(process.execPath,[join(root,'apps/cli/bin/run.mjs'),...args,'--data-dir',join(data,'node')],
+    {encoding:'utf8',windowsHide:true});
+}
+const cliData = (...args) => JSON.parse(cli(...args,'--json')).data;
 async function until(read, timeout = 45000) {
   const end = Date.now() + timeout;
   do {
@@ -68,7 +74,29 @@ try {
   git('-c','user.name=Test','-c','user.email=test@example.invalid','commit','--quiet','-m','Initial fixture');
 
   const {origin} = await launch(0);
+  assert.deepEqual(cliData('workspaces','list').items,[]);
+  const nodeStatus = cliData('daemon','status');
+  assert.equal(nodeStatus.installation,'not_installed');
+  assert.equal(nodeStatus.daemon.snapshot.phase,'running');
+  assert.match(cli('daemon','status'),/本机节点 · 运行中/);
+  assert.equal(cliData('doctor').healthy,true);
+  const fixtureImport = 'await import(' + JSON.stringify(pathToFileURL(fixture).href) + ');';
+  const firstEntry = join(temp,'interactive-only.mjs'), nextEntry = join(temp,'updated.mjs');
+  writeFileSync(firstEntry, `#!/usr/bin/env node
+if (process.argv.includes('--version')) console.log('codex-cli 0.0.1');
+else if (process.argv.includes('--help')) console.log('Interactive commands only');
+else { console.log('INTERACTIVE ENTRY'); ${fixtureImport} }
+`, {mode:0o700});
+  writeFileSync(nextEntry, `#!/usr/bin/env node
+if (process.argv.length === 2) console.log('UPDATED ENTRY');
+${fixtureImport}
+`, {mode:0o700});
+  symlinkSync(firstEntry,launcher);
   connect('terminal');
+  const [registeredWorkspace] = cliData('workspaces','list').items;
+  assert.equal(registeredWorkspace.repository,workspace);
+  assert.ok(cli('workspaces','list').includes(registeredWorkspace.workspaceId + '  ' + workspace));
+  assert.throws(() => connect('tasks'), error => error.status === 1 && error.stderr.includes('agent_entry_contract_missing'));
   browser = await chromium.launch({headless:true, executablePath:values['browser-executable']});
   const page = await browser.newPage({viewport:{width:1440,height:960}});
   page.setDefaultTimeout(20000);
@@ -114,6 +142,7 @@ try {
   await page.getByRole('banner').getByRole('button',{name:'新建终端',exact:true}).click();
   await page.waitForURL(origin+'/terminals');
   const screen = page.locator('.device-terminal-screen');
+  await screen.getByText('INTERACTIVE ENTRY',{exact:false}).first().waitFor();
   const processLine = screen.getByText(/PROCESS \d+/).first();
   await processLine.waitFor();
   const pid = /PROCESS (\d+)/.exec(await processLine.textContent())[1];
@@ -123,7 +152,13 @@ try {
     await page.keyboard.press('Enter');
     await screen.getByText('REPLY '+text+' @ '+pid,{exact:false}).first().waitFor();
   }
+  const targets = () => get('/devices/'+device.id+'/terminals');
+  const [originalTarget] = await targets();
+  const [originalGrant] = cliData('terminal','list').grants;
   await input('first');
+  const replacement = join(temp,'codex.next');
+  symlinkSync(nextEntry,replacement);
+  renameSync(replacement,launcher);
   await page.reload();
   await screen.getByText('PROCESS '+pid,{exact:false}).first().waitFor();
   await input('reconnected');
@@ -136,15 +171,50 @@ try {
   await history.getByText('REPLY reconnected @ '+pid,{exact:false}).first().waitFor();
   console.log('PASS terminal-only access, PTY input, same-process reconnect and archived screen');
 
+  unlinkSync(launcher);
+  await until(async () => (await targets()).some(t=>t.id===originalTarget.id && t.unavailable==='entry_changed'));
+  await page.getByText('pnpm fleet agents list',{exact:true}).first().waitFor();
+  const newTerminal = page.getByRole('banner').getByRole('button',{name:'新建终端',exact:true});
+  await newTerminal.click();
+  const unavailable = page.getByRole('menuitem',{name:/命令暂不可用/});
+  await unavailable.waitFor();
+  assert.equal(await unavailable.getAttribute('aria-disabled'),'true');
+  await page.keyboard.press('Escape');
+  for (const args of [['agents','list'],['terminal','list']]) {
+    const human = cli(...args);
+    assert.ok(human.includes(launcher) && human.includes('命令当前不可执行'));
+    assert.ok(!JSON.stringify(cliData(...args)).includes(launcher));
+  }
+  symlinkSync(nextEntry,launcher);
+  await until(async () => (await targets()).some(t=>t.id===originalTarget.id && !t.unavailable && t.historyCount===1));
+  connect('terminal');
+  assert.deepEqual(cliData('terminal','list').grants,[originalGrant]);
+  const recovery = cliData('agents','recover',originalGrant.registrationId);
+  assert.equal(recovery.state,'local_authorized');
+  assert.deepEqual(recovery.steps,[]);
+  await newTerminal.click();
+  await screen.getByText('UPDATED ENTRY',{exact:false}).first().waitFor();
+  await page.getByRole('button',{name:'结束会话',exact:true}).click();
+  await page.getByRole('button',{name:'结束',exact:true}).click();
+  await screen.waitFor({state:'detached'});
+  await until(async () => (await targets()).some(t=>t.id===originalTarget.id && t.historyCount===2));
+  assert.deepEqual(await get('/execution-resources'),[]);
+  const registrations = cliData('agents','list');
+  assert.deepEqual(Object.keys(registrations).sort(),['items','nextAfterRegistrationId']);
+  const reports = cliData('agents','doctor').items;
+  const tasks = registrations.items.find(item=>item.registrationId.endsWith('-tasks'));
+  assert.deepEqual(reports.map(r=>r.registrationId).sort(),[originalGrant.registrationId,tasks.registrationId].sort());
+  assert.deepEqual(reports.find(r=>r.registrationId===tasks.registrationId),{
+    registrationId:tasks.registrationId,...cliData('agents','doctor',tasks.registrationId),
+  });
+  cliData('agents','refresh',tasks.registrationId,'--revision',String(tasks.revision));
+  console.log('PASS personal launcher replacement, workspace status, stable grant and independent task checks');
   connect('tasks');
   const resource = await until(async () => (await get('/execution-resources')).find(r => r.ready));
   connect('both');
   assert.equal((await get('/execution-resources')).length,1);
   assert.equal((await get('/devices/'+device.id+'/terminals')).length,1);
-  const terminalCli=(...args)=>JSON.parse(execFileSync(process.execPath,[join(root,'apps/cli/bin/run.mjs'),
-    'terminal',...args,'--data-dir',join(data,'node'),'--json'],{encoding:'utf8',windowsHide:true})).data;
-  const [grant]=terminalCli('list').grants;
-  terminalCli('revoke',grant.registrationId);
+  cliData('terminal','revoke',originalGrant.registrationId);
   await until(async ()=>(await get('/devices/'+device.id+'/terminals')).length===0);
   await page.getByRole('menuitem',{name:'自主协作',exact:true}).click();
   await page.getByRole('textbox',{name:'任务目标'}).fill('Draft a short guide [review]');
@@ -252,8 +322,9 @@ try {
   assert.ok(completed.tasks.every(t=>t.artifacts.requiredComplete));
   assert.match(completed.tasks[1].artifact.text,/Reviewed upstream result/);
   const taskId = completed.tasks[0].id;
-  const logs = JSON.parse(execFileSync(process.execPath,[join(root,'apps/cli/bin/run.mjs'),'logs',taskId,
-    '--data-dir',join(data,'node'),'--json'],{encoding:'utf8',windowsHide:true})).data;
+  assert.ok(cli('tasks','list').includes(taskId));
+  assert.match(cli('logs',taskId,'--limit','1'),/序号/);
+  const logs = cliData('logs',taskId);
   assert.ok(logs.events.some(event=>event.type==='agent.message'));
   const attemptId = completed.tasks[0].command.command.scope.attemptId;
   const terminalUrl = origin+prefix+fixedEndpoint+'/tasks/'+taskId+'/terminal';

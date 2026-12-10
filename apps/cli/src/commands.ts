@@ -4,10 +4,13 @@ import { Args, Command, Flags } from '@oclif/core';
 import { isAbsolute, resolve } from 'node:path';
 import { HostControlError, parseDaemonControlRequest } from '@agent-console/contracts';
 import type { DaemonCommand } from '@agent-console/contracts';
+import type { AgentStore, executionGrantView } from '@agent-console/local-runtime';
 import { connectDaemonControl, readDaemonDescriptor } from '@agent-console/local-runtime/daemon-channel';
+import { ServiceError } from '@agent-console/local-runtime/service-error';
+import type { AgentEnvironmentReport, RegisteredEnvironmentReport } from './agent-query-output.ts';
 import { CliFailure } from './errors.ts';
 import {clientRuntime, defaultNodeDirectory} from './runtime.ts';
-import {authorizeTerminal, revokeTerminal} from './terminal.ts';
+import {authorizeTerminal, revokeTerminal, type TerminalStatus} from './terminal.ts';
 
 const common = {
   'data-dir': Flags.string({ default: async () => defaultNodeDirectory(), description: 'Agent Console node data directory' }),
@@ -46,6 +49,22 @@ abstract class LocalCommand extends Command {
     const client = await connectDaemonControl(descriptor,command.operation==='agent.verify-sandbox'?180000:15000);
     try { return await client.request(command); }
     finally { client.close(); }
+  }
+  protected listRegistrations(directory: string, after: string | null, limit: number) {
+    return this.request(directory, { operation: 'agent.list', payload: { afterRegistrationId: after, limit } }) as Promise<ReturnType<AgentStore['list']>>;
+  }
+  protected async terminalStatus(directory: string, human: boolean, page?: Set<string>) {
+    const status = await this.request(directory, {operation:'terminal.list',payload:{}}) as TerminalStatus;
+    if (human && status.personalEntryPolicy === 'registered_command') {
+      // Paths are only shown on this device, when the registered launcher needs attention.
+      const missing = status.transport.sent.filter(s => s.unavailable && (!page || page.has(s.registrationId)) &&
+        status.grants.some(g => g.enabled && g.registrationId === s.registrationId && g.workspaceIds.includes(s.workspaceId)));
+      for (const id of new Set(missing.map(s => s.registrationId))) {
+        const agent = await this.request(directory,{operation:'agent.get',payload:{registrationId:id}}) as {nativeCommand:{file:string}};
+        for (const target of missing) if (target.registrationId === id) target.entryPath = agent.nativeCommand.file;
+      }
+    }
+    return status;
   }
 }
 class RuntimeInfo extends Command {
@@ -86,6 +105,14 @@ class WorkspaceInspect extends LocalCommand {
   static description = 'Inspect a registered workspace'; static args = idArg;
   async run() { const { args, flags } = await this.parse(WorkspaceInspect); return this.request(flags['data-dir'], { operation: 'workspace.get', payload: { workspaceId: args.id } }); }
 }
+class WorkspaceList extends LocalCommand {
+  static summary = '列出可供 Agent 使用的工作区 ID 和路径';
+  static description = 'List enabled workspace IDs and their paths on this node';
+  async run() {
+    const { flags } = await this.parse(WorkspaceList);
+    return { items: await this.request(flags['data-dir'], { operation: 'workspace.list', payload: {} }) };
+  }
+}
 class WorkspaceDisable extends LocalCommand {
   static summary = '停用工作区，已有任务继续运行';
   static description = 'Block new starts in a workspace; existing executions continue'; static args = idArg;
@@ -115,15 +142,35 @@ class AgentInspect extends LocalCommand {
   async run() { const { args, flags } = await this.parse(AgentInspect); return agentView(await this.request(flags['data-dir'], { operation: 'agent.get', payload: { registrationId: args.id } })); }
 }
 class AgentDoctor extends LocalCommand {
-  static summary = '检查 Agent 的沙箱环境和所需配置';
-  static description='Check Agent sandbox prerequisites in the daemon environment; no model calls or system changes';
-  static args=idArg;
-  async run(){
-    const {args,flags}=await this.parse(AgentDoctor);
-    const report=await this.request(flags['data-dir'],{operation:'agent.environment',payload:{registrationId:args.id}}) as {status:string};
-    if(report.status==='action_required'){
-      const {ServiceError}=await import('@agent-console/local-runtime/service-error');
-      throw new ServiceError('agent_environment_action_required',6,report);
+  static summary = '检查本机 Agent 的沙箱依赖，可指定登记 ID';
+  static description = 'Check sandbox prerequisites for one or all local registrations in the daemon environment';
+  static args = { id: Args.string({ description: 'Exact registration ID; omit to check all current registrations' }) };
+  static flags = nodeFlags;
+
+  private async inspectAll(directory: string, inspect: (id: string) => Promise<AgentEnvironmentReport>) {
+    const items: RegisteredEnvironmentReport[] = [];
+    let after: string | null = null;
+    do {
+      const page = await this.listRegistrations(directory, after, 64);
+      for (const agent of page.items) {
+        if (agent.removal) continue;
+        items.push({ registrationId: agent.registrationId, ...await inspect(agent.registrationId) });
+      }
+      after = page.nextAfterRegistrationId;
+    } while (after !== null);
+    return { items };
+  }
+
+  async run() {
+    const { args, flags } = await this.parse(AgentDoctor);
+    const directory = flags['data-dir'];
+    const inspect = (registrationId: string) => this.request(directory, {
+      operation: 'agent.environment', payload: { registrationId },
+    }) as Promise<AgentEnvironmentReport>;
+    const report = args.id === undefined ? await this.inspectAll(directory, inspect) : await inspect(args.id);
+    const reports = 'items' in report ? report.items : [report];
+    if (reports.some(item => item.status === 'action_required')) {
+      throw new ServiceError('agent_environment_action_required', 6, report);
     }
     return report;
   }
@@ -154,7 +201,7 @@ class AgentRecover extends LocalCommand {
   static summary = '查看 Agent 升级后的恢复计划，按需恢复已有授权';
   static description = 'Inspect update recovery, or explicitly verify and restore existing authorization scopes';
   static args = idArg;
-  static flags = {...common, apply: Flags.boolean(), execution: Flags.boolean(), observation: Flags.boolean(),
+  static flags = {...nodeFlags, apply: Flags.boolean(), execution: Flags.boolean(), observation: Flags.boolean(),
     terminal: Flags.boolean({exclusive:['execution','observation','refresh-runtime','allow-model']}),
     'refresh-runtime': Flags.boolean(),
     'allow-model': Flags.boolean(), model: Flags.string({dependsOn:['allow-model']})};
@@ -175,13 +222,26 @@ class AgentRefresh extends LocalCommand {
   async run() { const { args, flags } = await this.parse(AgentRefresh); return agentView(await this.request(flags['data-dir'], { operation: 'agent.refresh', payload: { registrationId: args.id, expectedRevision: flags.revision } })); }
 }
 class AgentList extends LocalCommand {
-  static summary = '列出已登记的本机 Agent';
-  static description = 'List local registrations in bounded pages';
-  static flags = { ...common, after: Flags.string(), limit: limitFlag };
+  static summary = '查看本机 Agent 和各工作区的网页终端状态';
+  static description = 'List local registrations in bounded pages. Use terminal list --json for personal terminals and execution list --json for task grants.';
+  static flags = { ...nodeFlags, after: Flags.string(), limit: limitFlag };
   async run() {
     const { flags } = await this.parse(AgentList);
-    const page = await this.request(flags['data-dir'], { operation: 'agent.list', payload: { afterRegistrationId: flags.after ?? null, limit: flags.limit } }) as { items: unknown[]; nextAfterRegistrationId: string | null };
-    return { ...page, items: page.items.map(agentView) };
+    const page = await this.listRegistrations(flags['data-dir'], flags.after ?? null, flags.limit);
+    const result = { ...page, items: page.items.map(agentView) };
+    if (flags.json || !page.items.length) return result;
+    let terminal: TerminalStatus | null = null;
+    try {
+      terminal = await this.terminalStatus(flags['data-dir'],true,new Set(page.items.map(a=>a.registrationId)));
+    } catch (error) {
+      if (!(error instanceof CliFailure && error.message === 'personal_terminal_unsupported')) throw error;
+    }
+    const personalIds = new Set(terminal?.grants.filter(g => g.enabled).map(g => g.registrationId));
+    let execution: ReturnType<typeof executionGrantView>[] = [];
+    if (terminal && page.items.some(a => a.enabled && !a.removal && !personalIds.has(a.registrationId))) {
+      execution = await this.request(flags['data-dir'], {operation:'execution.list',payload:{}}) as typeof execution;
+    }
+    return { ...result, terminal, executionTerminals: execution.filter(g => g.enabled && g.interactiveTerminal), directory: flags['data-dir'] };
   }
 }
 class AgentVerifySandbox extends LocalCommand {
@@ -386,12 +446,13 @@ class TerminalList extends LocalCommand {
   static flags = nodeFlags;
   async run() {
     const {flags}=await this.parse(TerminalList);
-    return this.request(flags['data-dir'],{operation:'terminal.list',payload:{}});
+    const status = await this.terminalStatus(flags['data-dir'],!flags.json);
+    return flags.json ? status : { ...status, directory: flags['data-dir'] };
   }
 }
 class ExecutionAuthorize extends LocalCommand {
   static summary = '允许工作台在指定工作区调度这个 Agent';
-  static description='Authorize a registered Agent and workspaces for the paired team (local grant, not scheduling readiness)'; static args=idArg;
+  static description='Authorize a registered Agent and its workspaces for task execution on the paired console'; static args=idArg;
   static flags={...common,'interactive-terminal':Flags.boolean({description:'Allow the device owner to operate the registered Claude Code or Codex CLI interactively in these workspaces'}),'tool-profile':Flags.string({options:['fixed_files_v1','workspace_development_v1'],description:'Versioned local tool permissions; development requires native Bridge support'}),'agent-revision':Flags.integer({required:true,min:1}),revision:Flags.integer({default:0,min:0,description:'Current execution grant revision; 0 for the first grant'}),workspace:Flags.string({required:true,multiple:true,multipleNonGreedy:true})};
   async run(){const{args,flags}=await this.parse(ExecutionAuthorize);return this.request(flags['data-dir'],{operation:'execution.authorize',payload:{...(flags['interactive-terminal']?{interactiveTerminal:true}:{}),...(flags['tool-profile']?{toolProfile:parseToolProfile(flags['tool-profile'])}:{}),registrationId:args.id,agentRevision:flags['agent-revision'],expectedRevision:flags.revision,workspaceIds:flags.workspace}});}
 }
@@ -415,8 +476,15 @@ class ObservationEnable extends LocalCommand {
 }
 class ObservationHookConfig extends LocalCommand {
   static summary = '生成供手动合并的 Codex 钩子配置';
-  static description='Generate native hooks.json content for manual merge and trust; generate after publish';static args=idArg;
-  async run(){const{args,flags}=await this.parse(ObservationHookConfig);const result=await this.request(flags['data-dir'],{operation:'observation.inspect',payload:{registrationId:args.id,afterSessionId:null,limit:1}}) as {grant:{enabled:boolean;codexHooks?:boolean;revision:number}};if(!result.grant.enabled||!result.grant.codexHooks)throw Error('observation_not_enabled');return codexHookConfig(flags['data-dir'],args.id,result.grant.revision);}
+  static description = 'Print hooks.json for an enabled local Codex hooks grant';
+  static args = idArg;
+  async run() {
+    const {args, flags} = await this.parse(ObservationHookConfig);
+    const result = await this.request(flags['data-dir'], {operation:'observation.inspect',
+      payload:{registrationId:args.id,afterSessionId:null,limit:1}}) as {grant:{enabled:boolean;codexHooks?:boolean;revision:number}};
+    if (!result.grant.enabled || !result.grant.codexHooks) throw new CliFailure('observation_not_enabled', 2);
+    return codexHookConfig(flags['data-dir'], args.id, result.grant.revision);
+  }
 }
 class ObservationDisable extends LocalCommand {
   static summary = '关闭只读采集并清除该授权的本机会话缓存';
@@ -436,7 +504,7 @@ class ObservationList extends LocalCommand {
 }
 class PlatformPair extends LocalCommand {
   static summary = '向工作台发起设备配对';
-  static description='Pair this daemon with Fleet; secrets remain in the background service';
+  static description='Pair this node with Agent Console; credentials stay on the device';
   static flags={...common,url:Flags.string({required:true}),name:Flags.string({required:true}),'allow-loopback':Flags.boolean({default:false,description:'Allow HTTP only to a loopback development server'})};
   async run(){const{flags}=await this.parse(PlatformPair);return this.request(flags['data-dir'],{operation:'platform.pair',payload:{origin:flags.url,name:flags.name,allowLoopback:flags['allow-loopback']}});}
 }
@@ -466,7 +534,7 @@ export const COMMANDS = {
   doctor: Doctor,
   'operations:inspect': OperationInspect,
   'daemon:upgrade': DaemonUpgrade, 'daemon:uninstall': DaemonUninstall, 'daemon:install': DaemonInstall, 'daemon:start': DaemonStart, 'daemon:stop': DaemonStop, 'daemon:status': DaemonStatus,
-  'workspaces:register': WorkspaceRegister, 'workspaces:inspect': WorkspaceInspect, 'workspaces:disable': WorkspaceDisable,
+  'workspaces:register': WorkspaceRegister, 'workspaces:list': WorkspaceList, 'workspaces:inspect': WorkspaceInspect, 'workspaces:disable': WorkspaceDisable,
   'agents:register': AgentRegister, 'agents:inspect': AgentInspect, 'agents:disable': AgentDisable, 'agents:enable': AgentEnable, 'agents:unregister': AgentUnregister, 'agents:refresh': AgentRefresh, 'agents:recover': AgentRecover, 'agents:list': AgentList,
   'agents:doctor': AgentDoctor,
   'agents:verify-sandbox': AgentVerifySandbox,

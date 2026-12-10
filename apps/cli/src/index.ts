@@ -3,42 +3,66 @@ import { fileURLToPath } from 'node:url';
 import { COMMANDS, localWarnings } from './commands.ts';
 import { CliFailure, cliError } from './errors.ts';
 import {clientVersion} from './runtime.ts';
-import {helpTopic, humanHelp, machineHelp} from './help.ts';
-import { setupError, setupResult } from './setup-output.ts';
+import {argumentHelp, helpTopic, humanHelp, machineHelp} from './help.ts';
+import { display, setupError, setupResult } from './setup-output.ts';
 import { registrationProblems, registrationResult } from './register-output.ts';
+import { agentDoctorResult, agentListResult } from './agent-query-output.ts';
 import { terminalProblems, terminalRecoveryResult, terminalResult } from './terminal.ts';
+import { daemonStatusResult, detailLines, doctorResult, runtimeResult, taskListResult, workspaceListResult } from './management-output.ts';
 
 const root = fileURLToPath(new URL('../package.json', import.meta.url));
 const safeJSON = (value: unknown, pretty = false) => JSON.stringify(value, null, pretty ? 2 : undefined)
-  .replace(/[\u007f-\u009f\u2028\u2029]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
-function readable(value: unknown, depth = 0): string {
-  const indent = '  '.repeat(depth);
-  if (value === null || typeof value !== 'object') return safeJSON(value);
-  const entries = Array.isArray(value) ? value.map((item, index) => [String(index + 1), item] as const) : Object.entries(value);
-  if (!entries.length) return Array.isArray(value) ? '[]' : '{}';
-  return entries.map(([key, item]) => `${indent}${safeJSON(key)}:` + (item !== null && typeof item === 'object' && Object.keys(item).length
-    ? `\n${readable(item, depth + 1)}` : ` ${safeJSON(item)}`)).join('\n');
-}
-function human(value: unknown): string {
-  const r = value as { command: string; ok: boolean; data?: unknown; error?: { code: string; message: string; details?: unknown }; warnings?: string[] };
-  if (!r.ok && r.error?.code === 'unknown_command') return '找不到这个命令。运行 fleet --help 查看可用命令。';
-  if (r.command === 'setup') return r.ok ? setupResult(r.data as Parameters<typeof setupResult>[0]) : setupError(r.error!);
-  if (r.command === 'agents recover' && r.ok) {
-    const personal = terminalRecoveryResult(r.data);
-    if (personal) return personal;
+  .replace(/[\u007f-\u009f\u2028-\u202e\u2066-\u2069]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+type Outcome = {schemaVersion: 1; warnings?: string[]} & (
+  | {command: string; ok: true; data: unknown}
+  | {command: string; ok: false; error: ReturnType<typeof cliError>['error']});
+
+function human(r: Outcome): string {
+  if (!r.ok) {
+    const {code, message, details} = r.error;
+    if (code === 'unknown_command') return '找不到这个命令。运行 pnpm fleet --help 查看可用命令。';
+    if (r.command === 'doctor' && code === 'doctor_checks_failed') return doctorResult(details as Parameters<typeof doctorResult>[0]);
+    if ((r.command === 'agents doctor' || r.command === 'agents verify-sandbox') && code === 'agent_environment_action_required') {
+      return '环境诊断 [' + code + ']\n' + agentDoctorResult(details as Parameters<typeof agentDoctorResult>[0]);
+    }
+    if (r.command === 'setup' && code !== 'invalid_arguments') return setupError(r.error);
+    const title = r.command.startsWith('terminal ') ? '终端操作未完成' : r.command === 'agents register' ? '登记未完成' : '命令未完成';
+    return [title + ' [' + display(code) + ']', message, ...(details === undefined ? [] : detailLines(details))].join('\n');
   }
-  if (r.command.startsWith('terminal ')) return r.ok ? terminalResult(r.command,r.data) : `终端操作未完成 [${r.error!.code}]\n${r.error!.message}`;
-  if (r.command === 'agents register') return r.ok ? registrationResult(r.data as Parameters<typeof registrationResult>[0])
-    : `登记未完成 [${r.error!.code}]\n${r.error!.message}`;
-  if (!r.ok) return `Error [${r.error!.code}]: ${r.error!.message}` + (r.error!.code === 'agent_environment_action_required' ? `\n${readable(r.error!.details)}` : '');
-  return `${r.command}\n${readable(r.data)}\n${(r.warnings ?? []).map(w => `Note: ${w}`).join('\n')}`;
+  switch (r.command) {
+    case 'setup': return setupResult(r.data as Parameters<typeof setupResult>[0]);
+    case 'doctor': return doctorResult(r.data as Parameters<typeof doctorResult>[0]);
+    case 'runtime': return runtimeResult(r.data as Parameters<typeof runtimeResult>[0]);
+    case 'daemon status': return daemonStatusResult(r.data as Parameters<typeof daemonStatusResult>[0]);
+    case 'workspaces list': return workspaceListResult(r.data as Parameters<typeof workspaceListResult>[0]);
+    case 'tasks list': return taskListResult(r.data as Parameters<typeof taskListResult>[0]);
+    case 'agents register': return registrationResult(r.data as Parameters<typeof registrationResult>[0]);
+    case 'agents list': return agentListResult(r.data as Parameters<typeof agentListResult>[0]);
+    case 'agents doctor': return agentDoctorResult(r.data as Parameters<typeof agentDoctorResult>[0]);
+    case 'observe hook-config': return safeJSON(r.data, true);
+    case 'agents recover': {
+      const personal = terminalRecoveryResult(r.data);
+      if (personal) return personal;
+      break;
+    }
+  }
+  if (r.command.startsWith('terminal ')) return terminalResult(r.command, r.data);
+  const id = r.command.replaceAll(' ', ':') as keyof typeof COMMANDS;
+  const lines = [COMMANDS[id].summary, ...detailLines(r.data)];
+  if (r.command.startsWith('tasks ') || r.command === 'logs' || r.command === 'starts inspect') {
+    lines.push('以上为本机执行记录。任务的最终结果请在工作台查看。');
+  }
+  return lines.join('\n');
 }
+
 export async function main(argv = process.argv.slice(2)): Promise<void> {
-  const flags = argv.slice(0, argv.indexOf('--') < 0 ? argv.length : argv.indexOf('--'));
+  const separator = argv.indexOf('--');
+  const flags = separator === -1 ? argv : argv.slice(0, separator);
   const json = flags.includes('--json');
+  const start = flags.findIndex(token => token !== '--json' && token !== '--no-interactive');
   // Command names come only from our catalogue, never from arbitrary argument values.
-  const key = Object.keys(COMMANDS).find(id => {
-    const parts = id.split(':'); return parts.every((part, i) => argv[i] === part);
+  const key = (Object.keys(COMMANDS) as (keyof typeof COMMANDS)[]).find(id => {
+    return start >= 0 && id.split(':').every((part, i) => flags[start + i] === part);
   });
   const topic = helpTopic(argv, flags);
   const version = flags.includes('--version');
@@ -48,17 +72,30 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
     if (emitted) return; emitted = true;
     (json || !failed ? process.stdout : process.stderr).write(text + '\n');
   };
-  const emit = (value: unknown, failed = false) => write(json ? safeJSON(value) : human(value), failed);
+  const emit = (value: Outcome) => write(json ? safeJSON(value) : human(value), !value.ok);
   const fail = (error: unknown) => {
-    const outcome = cliError(error);
+    const outcome = cliError(error, key);
     if (key === 'agents:register') outcome.error.message = registrationProblems[outcome.error.code] ?? outcome.error.message;
+    if ((key === 'agents:list' || key === 'agents:doctor') && outcome.error.code === 'daemon_unavailable') {
+      outcome.error.message = registrationProblems.daemon_unavailable!;
+    }
     if (key?.startsWith('terminal:') || key === 'agents:recover' || outcome.error.code === 'terminal_scope_conflict') {
       outcome.error.message = terminalProblems[outcome.error.code] ?? outcome.error.message;
-      if (key !== 'terminal:list') outcome.error.retryable = false;
     }
-    if (key && (key === 'setup' || /:(register|unregister|disable|enable|refresh|install|uninstall|upgrade|start|stop|cancel)$/.test(key))) outcome.error.retryable = false;
+    if (key && outcome.error.code === 'invalid_arguments') {
+      outcome.error.message = argumentHelp(key, flags);
+    }
+    if (key === 'observe:hook-config' && outcome.error.code === 'observation_not_enabled') {
+      outcome.error.message += '生成钩子配置需要启用 --codex-hooks。';
+    }
+    if (key === 'workspaces:list' && outcome.error.code === 'unsupported_operation') {
+      outcome.error.message = '该后台服务不支持列出工作区。已知 ID 可用 pnpm fleet workspaces inspect <id> --data-dir <dir> 查询。';
+    }
+    if (key === 'workspaces:list' && outcome.error.code === 'control_limit') {
+      outcome.error.message = '可用工作区超出后台服务的列表上限。已知 ID 可用 pnpm fleet workspaces inspect <id> --data-dir <dir> 查询。';
+    }
     process.exitCode = outcome.exitCode;
-    emit({ schemaVersion: 1, ok: false, command, error: outcome.error }, true);
+    emit({ schemaVersion: 1, ok: false, command, error: outcome.error });
   };
   const interrupted = () => {
     fail(new CliFailure('interrupted', 130));
@@ -79,7 +116,10 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
       else write(humanHelp(topic));
     } else {
       if (!key) throw new CliFailure('unknown_command', 2);
-      const data = await run(argv, root);
+      // Place mode flags after the command and before its arguments. A missing option value must not consume them.
+      const names = key.split(':');
+      const commandArgs = start === 0 ? argv : [...names, ...argv.slice(0, start), ...argv.slice(start + names.length)];
+      const data = await run(commandArgs, root);
       emit({ schemaVersion: 1, ok: true, command, data, warnings });
     }
   } catch (error) { fail(error); }

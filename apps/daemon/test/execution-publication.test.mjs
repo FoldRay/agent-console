@@ -92,6 +92,30 @@ test('personal terminal recovery cannot silently adopt a replacement workspace',
  assert.equal(f.publication.listPersonal()[0].enabled,false);
 });
 
+test('owner terminal follows a runnable command across task probe revisions and retains its grant; disabling ends that grant',
+  {skip:process.platform==='win32'},t=>{
+    const f=fixture(t),agent=f.daemon.agents.get('agent'),{origin,device}=f.credential;
+    const target={origin,deviceId:device.id,ownerSubject:device.ownerSubject,teamId:device.teamId};
+    const authorize=(agentRevision,expectedRevision)=>f.publication.authorizeTerminal({registrationId:'agent',
+      agentRevision,expectedRevision,expectedTarget:target,workspaceIds:['work']});
+    const changed={...agent.probe,status:'unavailable',version:null,diagnostic:'agent_entry_contract_missing'};
+    f.daemon.agents.recordProbe('agent',1,changed);
+    assert.throws(()=>f.publication.authorize({registrationId:'agent',agentRevision:2,expectedRevision:0,workspaceIds:['work']}),/execution_authorization_changed/);
+    const grant=authorize(2,0);
+    f.daemon.agents.recordProbe('agent',2,{...agent.probe,version:'upgraded'});
+    f.restart();
+    assert.deepEqual(f.publication.listPersonal(),[grant]);
+    assert.deepEqual(authorize(3,1),grant);
+    assert.equal(f.publication.requireTerminal('agent',1,target,'work',true).enabled,true);
+    assert.deepEqual(f.publication.catalog(target),[]);
+    // A restart between disable and reconciliation must still honor that explicit withdrawal.
+    const disabled=f.daemon.agents.disable('agent');
+    f.daemon.agents.enable('agent',disabled.revision,agent.probe);
+    f.restart();
+    assert.throws(()=>f.publication.requireTerminal('agent',1,target,'work',true),/terminal_denied/);
+    assert.equal(f.publication.listPersonal()[0].enabled,false);
+  });
+
 test('personal terminal grant is durable, never published or admitted for tasks, and bound to the owner',
   {skip:process.platform==='win32'},t=>{
  const f=fixture(t);

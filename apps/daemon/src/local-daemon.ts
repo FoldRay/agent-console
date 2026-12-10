@@ -191,7 +191,7 @@ export async function runLocalDaemon(config: LocalDaemonConfig, signal: AbortSig
         case 'execution.list': return executionPublication!.list();
         case 'terminal.authorize': return executionPublication!.authorizeTerminal(request.payload);
         case 'terminal.revoke': return executionPublication!.revokeTerminal(request.payload.registrationId,request.payload.expectedRevision);
-        case 'terminal.list': return {grants:executionPublication!.listPersonal(),transport:terminalLink!.status()};
+        case 'terminal.list': return {grants:executionPublication!.listPersonal(),transport:terminalLink!.status(),personalEntryPolicy:'registered_command'};
         case 'platform.pair': return await platform!.begin(request.payload);
         case 'platform.confirm': return await platform!.confirm(request.payload);
         case 'platform.inspect': return await platform!.inspect();

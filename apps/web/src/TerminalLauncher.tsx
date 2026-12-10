@@ -64,7 +64,7 @@ export function TerminalLauncher({pending,onStart}:{pending:boolean; onStart:(re
     const ambiguous=choices.some(other=>other!==choice && other.deviceId===choice.deviceId &&
       other.target.workspaceId===target.workspaceId && terminalAgentName(other.target)===agent);
     return {key:String(index),disabled:!!target.unavailable,label:<span className="terminal-launch-choice"><strong>{agent}</strong>
-      <small>{choice.deviceName} · {target.workspaceId}{ambiguous && ' · '+target.registrationId}{target.unavailable && ' · 需在本机恢复登记'}</small></span>,
+      <small>{choice.deviceName} · {target.workspaceId}{ambiguous && ' · '+target.registrationId}{target.unavailable && ' · 命令暂不可用'}</small></span>,
       onClick:()=>start(choice)};
   });
   if(loading)items.push({key:'loading',disabled:true,label:'正在读取可用终端…'});
